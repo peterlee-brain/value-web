@@ -1,6 +1,6 @@
 // Dashboard layout adapted from Tremor Blocks page-shell-01.
 // https://github.com/tremorlabs/tremor-blocks/blob/main/src/content/components/page-shells/page-shell-01.tsx
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
   ArrowDownRight,
@@ -16,17 +16,18 @@ import { Card } from '@/components/tremor/Card'
 import { Button } from '@/components/ui/button'
 import { StockKline } from './StockKline'
 import { TrendPlot, type Trend } from './TrendPlot'
-import { blue, dateOf, fmt, indigo, teal, periodStart } from './charts'
+import { blue, dateOf, fmt, indigo, teal, periodStart, recentCount } from './charts'
 import { stockKlineQueryOptions, type StockBar } from './quotes'
 import { stockVolatility } from './risk'
 import { fetchValuations, type ValuationPercentilePoint } from './valuation'
 import { FinancialAnalysis } from './FinancialAnalysis'
 import { RangeControl, Unavailable } from './StockControls'
+import { useChartViewport } from '../markets/use-chart-viewport'
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
 import './stock.css'
 
 type Props = { securityId: string; name: string; onOpenDirectory: () => void }
-const tabs = ['行情走势', '估值分析', '财务表现', '波动风险'] as const
+const tabs = ['行情与估值', '财务表现', '波动风险'] as const
 type Tab = (typeof tabs)[number]
 const exchanges: Record<string, string> = {
   XSHG: '上海证券交易所',
@@ -117,26 +118,27 @@ function Snapshot({
 }
 
 function ResearchContent({ securityId, name, onOpenDirectory }: Props) {
-  const [tab, setTab] = useState<Tab>('行情走势')
-  const [months, setMonths] = useState(12)
+  const [tab, setTab] = useState<Tab>('行情与估值')
+  const [riskMonths, setRiskMonths] = useState(12)
   const [candles, setCandles] = useState(false)
   const [ma, setMa] = useState(false)
   const [candleHover, setCandleHover] = useState<string>()
+  const [priceHover, setPriceHover] = useState<string>()
   const [linkedDate, setLinkedDate] = useState<string>()
+  const [candleRange, setCandleRange] = useState<{ from: string; to: string }>()
   const [code, exchange] = securityId.split('.')
   const prices = useQuery(stockKlineQueryOptions(securityId))
   const bars = prices.data?.bars ?? EMPTY_BARS
   const quote = prices.data?.quote
   const lastDate = quote?.date ?? ''
-  const start = periodStart(lastDate, months)
+  const riskStart = periodStart(lastDate, riskMonths)
   const snapshot = useQuery({
-    queryKey: ['stock-research-history', securityId, 10, start, lastDate],
+    queryKey: ['stock-research-history', securityId, 10, '', lastDate],
     enabled: Boolean(lastDate),
     queryFn: ({ signal }) =>
       fetchValuations(10, {
         securityId,
         basis: 'restated',
-        startDate: start,
         endDate: lastDate,
         signal,
       }),
@@ -144,11 +146,37 @@ function ResearchContent({ securityId, name, onOpenDirectory }: Props) {
     retry: 1,
   })
   const latest = snapshot.data?.points.at(-1)
-  const shown = useMemo(
-    () => bars.filter((b) => !start || dateOf(b.timestamp) >= start),
-    [bars, start],
-  )
+  const shown = bars
   const days = useMemo(() => shown.map((bar) => dateOf(bar.timestamp)), [shown])
+  const plotRef = useRef<HTMLDivElement>(null)
+  const priceView = useChartViewport({
+    labels: days,
+    enabled: !candles && days.length > 1,
+    host: plotRef,
+    rightInset: 14,
+    initial: recentCount(days, 6),
+    followInitial: true,
+    maxSize: Math.max(days.length, 1),
+    minSize: 8,
+  })
+  const visibleDays = candles
+    ? days
+    : days.slice(priceView.range.from, priceView.range.to)
+  const recentWindow = useMemo(() => {
+    const count = recentCount(days, 6)
+    const slice = days.slice(-count)
+    const from = slice[0]
+    const to = slice.at(-1)
+    return from && to ? { from, to } : undefined
+  }, [days])
+  const priceWindow = candles
+    ? candleRange ?? recentWindow
+    : visibleDays.length
+      ? { from: visibleDays[0], to: visibleDays.at(-1)! }
+      : recentWindow
+  const windowCount = priceWindow
+    ? days.filter((day) => day >= priceWindow.from && day <= priceWindow.to).length
+    : 0
   const pricesToPlot = useMemo(() => {
     const series: Trend[] = [
       {
@@ -192,17 +220,6 @@ function ResearchContent({ securityId, name, onOpenDirectory }: Props) {
       snapshot.data?.points.map((point) => [point.date, point]),
     )
     const observations = days.map((day) => byDate.get(day))
-    const pe: Trend[] = [
-      {
-        label: 'PE TTM',
-        color: indigo,
-        values: observations.map((point) =>
-          point?.metrics.pe_ttm.calculationMethod === 'ttm'
-            ? point.metrics.pe_ttm.value
-            : null,
-        ),
-      },
-    ]
     const finance: Trend[] = [
       {
         label: '归母净利润 TTM',
@@ -223,7 +240,7 @@ function ResearchContent({ securityId, name, onOpenDirectory }: Props) {
         ),
       },
     ]
-    return { pe, finance }
+    return { finance }
   }, [snapshot.data, days])
   const group = securityId + '-overview'
 
@@ -232,8 +249,8 @@ function ResearchContent({ securityId, name, onOpenDirectory }: Props) {
     [prices.data?.adjustment, bars],
   )
   const rolling = useMemo(
-    () => risk.rolling.filter((p) => !start || dateOf(p.timestamp) >= start),
-    [risk, start],
+    () => risk.rolling.filter((p) => !riskStart || dateOf(p.timestamp) >= riskStart),
+    [risk, riskStart],
   )
   const riskLines = useMemo(
     () => [
@@ -254,7 +271,7 @@ function ResearchContent({ securityId, name, onOpenDirectory }: Props) {
       ? '正在读取日线…'
       : '该股票暂无已入库日线'
   const change = quote?.changePct
-  const isPrice = tab === '行情走势'
+  const isPrice = tab === '行情与估值'
   const isRisk = tab === '波动风险'
   const Arrow =
     change == null || change === 0
@@ -316,7 +333,7 @@ function ResearchContent({ securityId, name, onOpenDirectory }: Props) {
           ))}
         </TabsList>
         {isPrice && (
-          <TabsContent value="行情走势" asChild>
+          <TabsContent value="行情与估值" asChild>
             <div className="sr-overview">
               <Card className="sr-chart-surface">
                 <div className="sr-panel-title">
@@ -354,7 +371,6 @@ function ResearchContent({ securityId, name, onOpenDirectory }: Props) {
                   </div>
                 </div>
                 <div className="sr-chart-tools">
-                  <RangeControl months={months} onChange={setMonths} />
                   <button
                     className="sr-ma"
                     hidden={candles}
@@ -381,17 +397,43 @@ function ResearchContent({ securityId, name, onOpenDirectory }: Props) {
                       bars={shown}
                       adjustment={prices.data?.adjustment}
                       onHoverDate={setCandleHover}
+                      onVisibleRange={(range) =>
+                        setCandleRange((current) =>
+                          current?.from === range.from && current.to === range.to
+                            ? current
+                            : range,
+                        )
+                      }
                       linkedDate={linkedDate}
                     />
                   ) : (
-                    <TrendPlot
-                      days={days}
-                      lines={pricesToPlot}
-                      unit=" 元"
-                      height={290}
-                      group={group}
-                      ariaLabel={name + '价格与成交量图'}
-                    />
+                    <div
+                      ref={plotRef}
+                      className={
+                        'sr-plot-pan' + (priceView.dragging ? ' is-dragging' : '')
+                      }
+                      role="group"
+                      tabIndex={0}
+                      aria-label="价格走势，拖动左右查看，滚轮或触控板拉伸"
+                      {...priceView.handlers}
+                    >
+                      <TrendPlot
+                        days={visibleDays}
+                        lines={pricesToPlot.map((line) => ({
+                          ...line,
+                          values: line.values.slice(
+                            priceView.range.from,
+                            priceView.range.to,
+                          ),
+                        }))}
+                        unit=" 元"
+                        height={290}
+                        group={group}
+                        hoverDate={priceHover}
+                        onHoverDate={setPriceHover}
+                        ariaLabel={name + '价格与成交量图'}
+                      />
+                    </div>
                   )
                 ) : (
                   <Unavailable
@@ -403,15 +445,17 @@ function ResearchContent({ securityId, name, onOpenDirectory }: Props) {
                 )}
                 <div className="sr-chart-footer">
                   <span>
-                    {shown.length
-                      ? dateOf(shown[0].timestamp) + ' — ' + lastDate
+                    {shown.length && priceWindow
+                      ? priceWindow.from + ' — ' + priceWindow.to
                       : '日线数据'}
                   </span>
                   <span>
                     {shown.length
-                      ? shown.length +
+                      ? windowCount +
                         ' 个交易日 · ' +
-                        (candles ? 'K 线内可缩放' : '底部为成交量')
+                        (candles
+                          ? 'K 线内可缩放，估值图跟随'
+                          : '拖动左右查看，滚轮拉伸，估值图跟随')
                       : ''}
                   </span>
                 </div>
@@ -424,83 +468,79 @@ function ResearchContent({ securityId, name, onOpenDirectory }: Props) {
                   </div>
                 )}
               </Card>
+              <FinancialAnalysis
+                securityId={securityId}
+                name={name}
+                lastDate={lastDate}
+                kind="valuation"
+                range={priceWindow}
+                hoverDate={candles ? candleHover : priceHover}
+                onHoverDate={candles ? setLinkedDate : setPriceHover}
+              />
               {bars.length > 0 && (
-                <div className="sr-related grid grid-cols-1 gap-4 sm:grid-cols-2">
-                  {[
-                    {
-                      name: '历史市盈率',
-                      lines: linked.pe,
-                      unit: ' 倍',
-                      view: '估值分析' as Tab,
-                      subtitle: 'PE TTM · 倍',
-                    },
-                    {
-                      name: '盈利与现金流',
-                      lines: linked.finance,
-                      unit: ' 亿元',
-                      view: '财务表现' as Tab,
-                      subtitle: 'TTM · 亿元',
-                    },
-                  ].map((card) => (
-                    <Card className="sr-related-card" key={card.name}>
-                      <div className="sr-panel-title">
-                        <div>
-                          <h3>{card.name}</h3>
-                          <span className="sr-legend">{card.subtitle}</span>
-                        </div>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="ghost"
-                          aria-label={'查看' + card.name + '详情'}
-                          onClick={() => setTab(card.view)}
-                        >
-                          <ChevronRight size={15} />
-                        </Button>
-                      </div>
-                      {card.lines.length > 1 && (
-                        <div className="sr-key">
-                          {card.lines.map((line) => (
-                            <span key={line.label}>
-                              <i style={{ background: line.color }} />
-                              {line.label}
-                            </span>
-                          ))}
-                        </div>
-                      )}
-                      {card.lines.some((line) =>
-                        line.values.some((v) => v != null),
-                      ) ? (
-                        <TrendPlot
-                          days={days}
-                          lines={card.lines}
-                          unit={card.unit}
-                          height={166}
-                          group={group}
-                          hoverDate={candles ? candleHover : undefined}
-                          onHoverDate={candles ? setLinkedDate : undefined}
-                          ariaLabel={name + card.name}
-                        />
-                      ) : (
-                        <Unavailable
-                          message={
-                            snapshot.isPending
-                              ? '正在读取历史数据…'
-                              : snapshot.isError
-                                ? snapshot.error.message
-                                : '该区间暂无已核验的可绘制数据'
-                          }
-                          onRetry={
-                            snapshot.isError
-                              ? () => void snapshot.refetch()
-                              : undefined
-                          }
-                        />
-                      )}
-                      <div className="sr-chart-footer">回溯修订口径</div>
-                    </Card>
-                  ))}
-                </div>
+                <Card className="sr-related-card">
+                  <div className="sr-panel-title">
+                    <div>
+                      <h3>盈利与现金流</h3>
+                      <span className="sr-legend">TTM · 亿元</span>
+                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      aria-label="查看盈利与现金流详情"
+                      onClick={() => setTab('财务表现')}
+                    >
+                      <ChevronRight size={15} />
+                    </Button>
+                  </div>
+                  <div className="sr-key">
+                    {linked.finance.map((line) => (
+                      <span key={line.label}>
+                        <i style={{ background: line.color }} />
+                        {line.label}
+                      </span>
+                    ))}
+                  </div>
+                  {linked.finance.some((line) =>
+                    line.values.some((v) => v != null),
+                  ) ? (
+                    <TrendPlot
+                      days={priceWindow ? days.filter((day) => day >= priceWindow.from && day <= priceWindow.to) : days}
+                      lines={linked.finance.map((line) => ({
+                        ...line,
+                        values: line.values.filter((_, index) => {
+                          const day = days[index]
+                          return (
+                            !priceWindow ||
+                            (day >= priceWindow.from && day <= priceWindow.to)
+                          )
+                        }),
+                      }))}
+                      unit=" 亿元"
+                      height={166}
+                      hoverDate={candles ? candleHover : priceHover}
+                      onHoverDate={candles ? setLinkedDate : setPriceHover}
+                      ariaLabel={name + '盈利与现金流'}
+                    />
+                  ) : (
+                    <Unavailable
+                      message={
+                        snapshot.isPending
+                          ? '正在读取历史数据…'
+                          : snapshot.isError
+                            ? snapshot.error.message
+                            : '该区间暂无已核验的可绘制数据'
+                      }
+                      onRetry={
+                        snapshot.isError
+                          ? () => void snapshot.refetch()
+                          : undefined
+                      }
+                    />
+                  )}
+                  <div className="sr-chart-footer">回溯修订口径</div>
+                </Card>
               )}
             </div>
           </TabsContent>
@@ -516,7 +556,7 @@ function ResearchContent({ securityId, name, onOpenDirectory }: Props) {
                     20 日滚动年化波动率
                   </div>
                 </div>
-                <RangeControl months={months} onChange={setMonths} />
+                <RangeControl months={riskMonths} onChange={setRiskMonths} />
               </div>
               {rolling.some((p) => p.vol != null) ? (
                 <TrendPlot
@@ -558,13 +598,13 @@ function ResearchContent({ securityId, name, onOpenDirectory }: Props) {
             </Card>
           </TabsContent>
         )}
-        {(tab === '财务表现' || tab === '估值分析') && (
-          <TabsContent value={tab}>
+        {tab === '财务表现' && (
+          <TabsContent value="财务表现">
             <FinancialAnalysis
               securityId={securityId}
               name={name}
               lastDate={lastDate}
-              kind={tab === '财务表现' ? 'fundamentals' : 'valuation'}
+              kind="fundamentals"
             />
           </TabsContent>
         )}

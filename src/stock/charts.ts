@@ -21,6 +21,15 @@ export const fmt = (value: number | null | undefined, digits = 2) =>
         minimumFractionDigits: digits,
       })
 
+export function recentCount(days: string[], months: number) {
+  const last = days.at(-1)
+  if (!last || months <= 0) return Math.max(days.length, 1)
+  const start = periodStart(last, months)
+  const index = days.findIndex((day) => day >= start)
+  if (index < 0) return Math.max(days.length, 1)
+  return Math.max(days.length - index, 1)
+}
+
 export function periodStart(end: string, months: number) {
   if (!end || !months) return ''
   const date = new Date(end + 'T00:00:00Z')

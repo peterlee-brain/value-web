@@ -104,11 +104,11 @@ type Payload = {
 }
 
 export function valuationBand(percentile: number): ValuationBand {
-  if (percentile <= 15) return '很低'
-  if (percentile <= 35) return '较低'
-  if (percentile <= 65) return '适中'
-  if (percentile <= 85) return '较高'
-  return '很高'
+  if (percentile > 90) return '很高'
+  if (percentile > 65) return '较高'
+  if (percentile > 35) return '适中'
+  if (percentile > 10) return '较低'
+  return '很低'
 }
 function decimal(raw: unknown): number | null {
   if (raw === null || raw === undefined) return null

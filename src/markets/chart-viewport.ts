@@ -43,10 +43,17 @@ export function zoomRange(
   range: ChartRange,
   factor: number,
   anchor: number,
-  total: number
+  total: number,
+  limits: { max?: number; min?: number } = {},
 ): ChartRange {
   const size = range.to - range.from
-  const nextSize = Math.min(total, 600, Math.max(20, Math.round(size * factor)))
+  const maxSize = limits.max ?? 600
+  const minSize = Math.min(total, limits.min ?? 20)
+  const nextSize = Math.min(
+    total,
+    maxSize,
+    Math.max(minSize, Math.round(size * factor)),
+  )
   const ratio = Math.max(0, Math.min(1, anchor))
   const anchorIndex = range.from + Math.max(0, size - 1) * ratio
   return fitRange(

@@ -295,17 +295,71 @@
 .sr-switch button:disabled {
   opacity: 0.45;
 }
+.sr-val-note {
+  margin: 4px 0 2px;
+  color: var(--sr-muted);
+  font-size: 13px;
+}
+.sr-val-note b {
+  font-weight: 650;
+}
 .sr-ma {
-  border: 0;
+  border: 1px solid transparent;
   background: transparent;
   color: var(--sr-muted);
   display: inline-flex;
   align-items: center;
   gap: 4px;
   font-size: 12px !important;
+  border-radius: 4px;
+  padding: 3px 8px;
 }
 .sr-ma[aria-pressed='true'] {
-  color: var(--sr-green);
+  background: var(--sr-tint);
+  border-color: #c7d2fe;
+  color: #3745a6;
+  font-weight: 650;
+}
+.sr-plot-pan,
+.sr-plot-pan .sr-plot {
+  touch-action: pan-y;
+  cursor: grab;
+  user-select: none;
+}
+.sr-plot-pan.is-dragging,
+.sr-plot-pan.is-dragging .sr-plot {
+  cursor: grabbing;
+}
+.sr-plot-pan:focus-visible {
+  outline: 2px solid var(--sr-green);
+  outline-offset: 2px;
+}
+.sr-pick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin: 8px 0 2px;
+  font-size: 13px;
+}
+.sr-pick b {
+  font-weight: 650;
+}
+.sr-pick span {
+  color: var(--sr-muted);
+}
+.sr-tip {
+  background: #fff;
+  border: 1px solid #dce2eb;
+  border-radius: 7px;
+  padding: 8px 12px;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--sr-text);
+}
+.sr-tip b {
+  display: block;
+  margin-bottom: 2px;
+  font-weight: 650;
 }
 .sr-chart-footer {
   border-top: 1px solid var(--sr-line);

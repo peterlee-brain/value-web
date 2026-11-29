@@ -7,6 +7,7 @@ import {
   type KLineData,
 } from 'klinecharts'
 import { chartStyles } from '../shared/chart-styles'
+import { dateOf, recentCount } from './charts'
 import type { StockAdjustment } from './quotes'
 import { createVolumeIndicator } from '../shared/volume-indicator'
 
@@ -15,6 +16,7 @@ export function StockKline({
   name,
   bars,
   onHoverDate,
+  onVisibleRange,
   linkedDate,
   adjustment = 'qfq',
 }: {
@@ -23,10 +25,13 @@ export function StockKline({
   bars: KLineData[]
   linkedDate?: string
   onHoverDate?: (date: string | undefined) => void
+  onVisibleRange?: (range: { from: string; to: string }) => void
   adjustment?: StockAdjustment
 }) {
   const hoverCallback = useRef(onHoverDate)
   hoverCallback.current = onHoverDate
+  const rangeCallback = useRef(onVisibleRange)
+  rangeCallback.current = onVisibleRange
   const chart = useRef<Chart | null>(null)
   const host = useRef<HTMLDivElement>(null)
 
@@ -71,14 +76,30 @@ export function StockKline({
         bar ? new Date(bar.timestamp).toISOString().slice(0, 10) : undefined,
       )
     })
+    const publishRange = () => {
+      if (!bars.length) return
+      const range = instance.getVisibleRange()
+      const start = Math.max(0, Math.min(bars.length - 1, range.realFrom))
+      const end = Math.max(start, Math.min(bars.length - 1, range.realTo - 1))
+      rangeCallback.current?.({
+        from: dateOf(bars[start].timestamp),
+        to: dateOf(bars[end].timestamp),
+      })
+    }
+    instance.subscribeAction('onVisibleRangeChange', publishRange)
     const fit = requestAnimationFrame(() => {
       const width =
         instance.getSize('candle_pane', 'main')?.width ||
         element.clientWidth - 64
+      const visible = recentCount(
+        bars.map((bar) => dateOf(bar.timestamp)),
+        6,
+      )
       instance.setBarSpace(
-        Math.max(0.01, Math.min(50, (width - 4) / bars.length)),
+        Math.max(0.01, Math.min(50, (width - 4) / visible)),
       )
       instance.scrollToRealTime()
+      publishRange()
     })
     const volumeId = createVolumeIndicator(instance)
     const volume = instance.getIndicators({ id: volumeId ?? undefined })[0]

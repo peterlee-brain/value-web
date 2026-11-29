@@ -21,16 +21,34 @@ export function useChartViewport({
   enabled,
   host,
   rightInset,
+  initial = DEFAULT_VISIBLE_POINTS,
+  maxSize = 600,
+  minSize = 20,
+  followInitial = false,
 }: {
   labels: string[]
   enabled: boolean
   host: RefObject<HTMLDivElement | null>
   rightInset: number
+  initial?: number | 'all'
+  maxSize?: number
+  minSize?: number
+  followInitial?: boolean
 }) {
+  const fitted = initial === 'all' ? Math.max(labels.length, 1) : initial
   const [viewport, setViewport] = useState<ChartViewport>({
     end: null,
-    size: DEFAULT_VISIBLE_POINTS,
+    size: fitted,
   })
+  const spanKey =
+    labels.length + ':' + (labels[0] ?? '') + ':' + (labels.at(-1) ?? '')
+  useEffect(() => {
+    if (initial !== 'all' && !followInitial) return
+    setViewport({
+      end: null,
+      size: initial === 'all' ? Math.max(labels.length, 1) : initial,
+    })
+  }, [followInitial, initial, spanKey, labels.length])
   const [dragging, setDragging] = useState(false)
   const gesture = useRef<{
     id: number
@@ -42,13 +60,24 @@ export function useChartViewport({
     ? viewportRange(labels, viewport)
     : { from: 0, to: labels.length }
 
-  const reset = () => setViewport({ end: null, size: DEFAULT_VISIBLE_POINTS })
+  const limits = { max: maxSize, min: minSize }
+  const reset = () =>
+    setViewport({
+      end: null,
+      size: initial === 'all' ? Math.max(labels.length, 1) : initial,
+    })
   const zoom = (factor: number) =>
     setViewport((current) =>
       viewportForRange(
         labels,
-        zoomRange(viewportRange(labels, current), factor, 0.5, labels.length)
-      )
+        zoomRange(
+          viewportRange(labels, current),
+          factor,
+          0.5,
+          labels.length,
+          limits,
+        ),
+      ),
     )
   const pan = (delta: number) =>
     setViewport((current) =>
@@ -84,14 +113,15 @@ export function useChartViewport({
               visible,
               Math.exp(Math.max(-300, Math.min(300, delta)) * 0.002),
               (event.clientX - rect.left - 48) / width,
-              labels.length
+              labels.length,
+              limits,
             )
         return viewportForRange(labels, next)
       })
     }
     element.addEventListener('wheel', wheel, { passive: false })
     return () => element.removeEventListener('wheel', wheel)
-  }, [enabled, host, labels, rightInset])
+  }, [enabled, host, labels, rightInset, maxSize, minSize])
 
   const stop = (event: PointerEvent<HTMLDivElement>) => {
     if (gesture.current?.id !== event.pointerId) return
@@ -119,7 +149,6 @@ export function useChartViewport({
               ),
               range,
             }
-            event.currentTarget.setPointerCapture(event.pointerId)
           },
           onPointerMove: (event: PointerEvent<HTMLDivElement>) => {
             const drag = gesture.current
@@ -129,6 +158,8 @@ export function useChartViewport({
               Math.abs(event.clientX - drag.x) < 3
             )
               return
+            if (!event.currentTarget.hasPointerCapture(event.pointerId))
+              event.currentTarget.setPointerCapture(event.pointerId)
             setDragging(true)
             const delta =
               ((drag.x - event.clientX) * (drag.range.to - drag.range.from)) /
